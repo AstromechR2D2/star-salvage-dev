@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#080e20">
+<title>Star Salvage</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #080e20;
+  color: white;
+  font-family: Arial, sans-serif;
+  text-align: center;
+}
+h2 { margin: 12px 0; color: #73eaff; }
+#info {
+  display: flex;
+  justify-content: space-around;
+  font-weight: bold;
+  padding: 10px;
+}
+canvas {
+  display: block;
+  width: 100%;
+  max-width: 600px;
+  height: auto;
+  margin: auto;
+  background: #050916;
+  border: 1px solid #345;
+  touch-action: none;
+}
+#controls {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 6px;
+}
+button {
+  background: #24577c;
+  color: white;
+  border: 1px solid #7bb4dc;
+  border-radius: 12px;
+  min-width: 66px;
+  min-height: 65px;
+  font-size: 17px;
+  font-weight: bold;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+button:active { background: #4296b9; }
+#fire { background: #a93650; }
+#start {
+  background: #147d72;
+  margin: 8px;
+  padding: 10px 24px;
+  min-height: 48px;
+}
+#message { min-height: 22px; color: #9dddff; }
+small { color: #a9bbce; }
+/* Prevent iPhone long-press menus on game controls */
+#controls,
+#controls button,
+#controls button * {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+}</style>
+</head>
+<body>
+
+<h2>🚀 STAR SALVAGE</h2>
+
+<div id="info">
+  <span id="score">Score: 0</span>
+  <span id="high">Best: 0</span>
+  <span id="lives">Lives: 3</span>
+</div>
+
+<canvas id="game" width="400" height="500"></canvas>
+
+<p id="message">Ready for launch!</p>
+
+<div id="controls">
+  <button data-control="left">↶ LEFT</button>
+  <button data-control="right">↷ RIGHT</button>
+  <button data-control="thrust">▲ GO</button>
+  <button data-control="fire" id="fire">FIRE</button>
+</div>
+
+<button id="start">START GAME</button>
+  <button id="showScores">🏆 HIGH SCORES</button>
+
+<div id="leaderboard" style="
+  display:none;
+  background:#14253c;
+  border:2px solid #73eaff;
+  border-radius:15px;
+  padding:20px;
+  margin:15px auto;
+  max-width:350px;
+">
+  <h2>🏆 HALL OF FAME</h2>
+  <div id="scoreList"></div>
+  <button id="closeScores">CLOSE</button>
+</div>
+<p><small>Destroy asteroids. Survive. Beat your high score!</small></p>
+
+<script>
+(() => {
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+
+  const controls = {
+    left: false, right: false, thrust: false, fire: false
+  };
+
+  let ship, asteroids = [], bullets = [];
+  let score = 0, lives = 3, wave = 1;
+  let playing = false, invincible = 0;
+  let fireTimer = 0, lastTime = 0;
+// STAR SALVAGE V1.3 - RETRO LASER SOUND
+
+let audioCtx = null;
+
+function enableAudio() {
+  try {
+    if (!audioCtx) {
+      const AudioClass =
+        window.AudioContext || window.webkitAudioContext;
+
+      if (!AudioClass) return;
+
+      audioCtx = new AudioClass();
+    }
+
+    if (audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+  } catch (e) {
+    console.warn("Audio unavailable:", e);
+  }
+}
+
+function playLaserSound() {
+  if (!audioCtx || audioCtx.state !== "running") return;
+
+  const now = audioCtx.currentTime;
+  const oscillator = audioCtx.createOscillator();
+  const volume = audioCtx.createGain();
+
+  // Retro descending laser pitch
+  oscillator.type = "sawtooth";
+
+  oscillator.frequency.setValueAtTime(850, now);
+  oscillator.frequency.exponentialRampToValueAtTime(
+    180, now + 0.14
+  );
+
+  // Short, quiet arcade sound
+  volume.gain.setValueAtTime(0.035, now);
+  volume.gain.exponentialRampToValueAtTime(
+    0.001, now + 0.14
+  );
+
+  oscillator.connect(volume);
+  volume.connect(audioCtx.destination);
+
+  oscillator.start(now);
+  oscillator.stop(now + 0.15);
+
+  oscillator.onended = () => {
+    oscillator.disconnect();
+    volume.disconnect();
+  };
+}
+  // Local high-score leaderboard
+let highScores = [];
+
+try {
+  highScores = JSON.parse(
+    localStorage.getItem("starSalvageScores") || "[]"
+  );
+
+  if (!Array.isArray(highScores)) highScores = [];
+} catch(e) {
+  highScores = [];
+}
+
+function saveHighScore() {
+  if(score <= 0) return;
+
+  const qualifies =
+    highScores.length < 5 ||
+    score > highScores[highScores.length - 1].score;
+
+  if(!qualifies) return;
+
+  let initials = prompt(
+    "NEW HIGH SCORE! Enter your initials:",
+    "ACE"
+  );
+
+  if(initials === null) initials = "ACE";
+
+  initials = initials
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0,3) || "ACE";
+
+  highScores.push({
+    name: initials,
+    score: score
+  });
+
+  highScores.sort((a,b) => b.score-a.score);
+  highScores = highScores.slice(0,5);
+
+  try {
+    localStorage.setItem(
+      "starSalvageScores",
+      JSON.stringify(highScores)
+    );
+  } catch(e) {}
+}
+
+function showHighScores() {
+  const list = document.getElementById("scoreList");
+
+  if(highScores.length === 0) {
+    list.textContent = "No scores yet. Start playing!";
+  } else {
+    list.replaceChildren();
+
+    highScores.forEach((entry,i) => {
+      const row = document.createElement("p");
+      row.textContent =
+        `${i+1}. ${entry.name} — ${entry.score}`;
+      list.appendChild(row);
+    });
+  }
+
+  document.getElementById("leaderboard").style.display =
+    "block";
+}
+
+document.getElementById("showScores").onclick =
+  showHighScores;
+
+document.getElementById("closeScores").onclick = () => {
+  document.getElementById("leaderboard").style.display =
+    "none";
+};
+  let best = 0;
+  try { best = Number(localStorage.getItem("starSalvageBest")) || 0; }
+  catch (e) {}
+
+  const rand = (a,b) => a + Math.random() * (b-a);
+
+  function wrap(obj) {
+    obj.x = (obj.x + W) % W;
+    obj.y = (obj.y + H) % H;
+  }
+
+  function distance(a,b) {
+    return Math.hypot(a.x-b.x,a.y-b.y);
+  }
+
+  function resetShip() {
+    ship = {
+      x: W/2, y: H/2,
+      vx: 0, vy: 0,
+      angle: -Math.PI/2
+    };
+    invincible = 2;
+  }
+
+  function addAsteroid(x,y,r) {
+    asteroids.push({
+      x, y, r,
+      vx: rand(-45,45),
+      vy: rand(-45,45),
+      angle: 0,
+      spin: rand(-1,1)
+    });
+  }
+
+  function newWave() {
+    for(let i=0; i<Math.min(4+wave,10); i++) {
+      let x, y;
+      do {
+        x = rand(0,W);
+        y = rand(0,H);
+      } while(distance({x,y},ship)<110);
+      addAsteroid(x,y,28);
+    }
+  }
+
+  function refreshHUD() {
+    document.getElementById("score").textContent = "Score: " + score;
+    document.getElementById("high").textContent = "Best: " + best;
+    document.getElementById("lives").textContent = "Lives: " + lives;
+  }
+
+  function startGame() {
+        enableAudio();
+    score = 0;
+    lives = 3;
+    wave = 1;
+    asteroids = [];
+    bullets = [];
+    fireTimer = 0;
+    resetShip();
+    newWave();
+    playing = true;
+    document.getElementById("message").textContent =
+      "Shoot the asteroids!";
+    document.getElementById("start").textContent = "RESTART";
+    refreshHUD();
+  }
+
+  document.getElementById("start").addEventListener("click", startGame);
+
+  // Improved iPhone touch controls
+  // STAR SALVAGE - IPHONE CONTROL SYSTEM
+
+const activeTouches = new Map();
+const gameButtons = document.querySelectorAll("[data-control]");
+
+function updateTouchControls() {
+  for (const key of Object.keys(controls)) {
+    controls[key] = [...activeTouches.values()].includes(key);
+  }
+}
+
+function releaseTouch(e) {
+  if (!activeTouches.has(e.pointerId)) return;
+
+  activeTouches.delete(e.pointerId);
+  updateTouchControls();
+}
+
+function resetTouchControls() {
+  activeTouches.clear();
+
+  Object.keys(controls).forEach(key => {
+    controls[key] = false;
+  });
+}
+
+gameButtons.forEach(button => {
+  const key = button.dataset.control;
+
+  button.addEventListener("pointerdown", e => {
+    e.preventDefault();
+
+    activeTouches.set(e.pointerId, key);
+    updateTouchControls();
+
+    try {
+      button.setPointerCapture(e.pointerId);
+    } catch (error) {
+      // Continue even if pointer capture is unavailable
+    }
+  });
+
+  button.addEventListener("pointerup", releaseTouch);
+  button.addEventListener("pointercancel", releaseTouch);
+  button.addEventListener("lostpointercapture", releaseTouch);
+});
+
+window.addEventListener("pointerup", releaseTouch);
+window.addEventListener("pointercancel", releaseTouch);
+
+// Safety reset when the last finger leaves the screen
+document.addEventListener("touchend", e => {
+  if (e.touches.length === 0) {
+    resetTouchControls();
+  }
+});
+
+document.addEventListener("touchcancel", e => {
+  if (e.touches.length === 0) {
+    resetTouchControls();
+  }
+});
+
+window.addEventListener("blur", resetTouchControls);
+window.addEventListener("pagehide", resetTouchControls);
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) resetTouchControls();
+});
+
+// Prevent long-press context menus
+document.getElementById("controls")
+  .addEventListener("contextmenu", e => {
+    e.preventDefault();
+  });
+
+  // Prevent context menus on game controls
+document.getElementById("controls")
+  .addEventListener("contextmenu", e => {
+    e.preventDefault();
+  });
+  const keyboard = {
+    ArrowLeft: "left",
+    ArrowRight: "right",
+    ArrowUp: "thrust",
+    Space: "fire"
+  };
+
+  window.addEventListener("keydown", e => {
+    if(keyboard[e.code]) {
+      e.preventDefault();
+      controls[keyboard[e.code]] = true;
+    }
+  });
+
+  window.addEventListener("keyup", e => {
+    if(keyboard[e.code]) {
+      e.preventDefault();
+      controls[keyboard[e.code]] = false;
+    }
+  });
+
+  window.addEventListener("blur", () => {
+    Object.keys(controls).forEach(k => controls[k] = false);
+  });
+
+  function update(dt) {
+    if(!playing) return;
+
+    if(controls.left) ship.angle -= 3.5*dt;
+    if(controls.right) ship.angle += 3.5*dt;
+
+    if(controls.thrust) {
+      ship.vx += Math.cos(ship.angle)*180*dt;
+      ship.vy += Math.sin(ship.angle)*180*dt;
+    }
+
+    ship.vx *= Math.pow(0.99,dt*60);
+    ship.vy *= Math.pow(0.99,dt*60);
+
+    ship.x += ship.vx*dt;
+    ship.y += ship.vy*dt;
+    wrap(ship);
+
+    invincible = Math.max(0,invincible-dt);
+    fireTimer -= dt;
+
+    if(controls.fire && fireTimer<=0) {
+      fireTimer = 0.2;
+
+      playLaserSound();
+      
+      bullets.push({
+        x: ship.x+Math.cos(ship.angle)*16,
+        y: ship.y+Math.sin(ship.angle)*16,
+        vx: ship.vx+Math.cos(ship.angle)*390,
+        vy: ship.vy+Math.sin(ship.angle)*390,
+        life: 1.2
+      });
+    }
+
+    for(const a of asteroids) {
+      a.x += a.vx*dt;
+      a.y += a.vy*dt;
+      a.angle += a.spin*dt;
+      wrap(a);
+    }
+
+    for(let i=bullets.length-1;i>=0;i--) {
+      const b = bullets[i];
+      b.x += b.vx*dt;
+      b.y += b.vy*dt;
+      b.life -= dt;
+      wrap(b);
+
+      if(b.life<=0) {
+        bullets.splice(i,1);
+        continue;
+      }
+
+      for(let j=asteroids.length-1;j>=0;j--) {
+        const a = asteroids[j];
+
+        if(distance(b,a)<a.r) {
+          asteroids.splice(j,1);
+          bullets.splice(i,1);
+
+          score += a.r>16 ? 20 : 50;
+
+          if(a.r>16) {
+            addAsteroid(a.x-7,a.y-7,12);
+            addAsteroid(a.x+7,a.y+7,12);
+          }
+
+          if(score>best) {
+            best=score;
+            try {
+              localStorage.setItem("starSalvageBest",best);
+            } catch(e) {}
+          }
+          break;
+        }
+      }
+    }
+
+       // Check whether the spaceship hits an asteroid
+    if(invincible===0) {
+      for(const a of asteroids) {
+        if(distance(ship,a)<a.r+8) {
+          lives--;
+
+          if(lives<=0) {
+            playing=false;
+
+            document.getElementById("message").textContent =
+              "GAME OVER! Final score: "+score;
+
+            saveHighScore();
+            showHighScores();
+
+          } else {
+            resetShip();
+          }
+
+          break;
+        }
+      }
+    }
+    if(playing && asteroids.length===0) {
+      wave++;
+      newWave();
+      document.getElementById("message").textContent =
+        "Wave "+wave+"!";
+    }
+
+    refreshHUD();
+  }
+
+    function draw() {
+    ctx.fillStyle="#050916";
+    ctx.fillRect(0,0,W,H);
+
+    // Stars
+    ctx.fillStyle="#557088";
+    for(let i=0;i<60;i++) {
+      ctx.fillRect((i*137)%W,(i*89)%H,2,2);
+    }
+
+    // Asteroids
+    for(const a of asteroids) {
+      ctx.save();
+      ctx.translate(a.x,a.y);
+      ctx.rotate(a.angle);
+
+      ctx.beginPath();
+      for(let i=0;i<10;i++) {
+        const angle=i*Math.PI*2/10;
+        const r=a.r*(0.88+0.12*Math.sin(i*7));
+        const x=Math.cos(angle)*r;
+        const y=Math.sin(angle)*r;
+
+        if(i===0) ctx.moveTo(x,y);
+        else ctx.lineTo(x,y);
+      }
+
+      ctx.closePath();
+      ctx.fillStyle="#35465d";
+      ctx.strokeStyle="#b9d7e8";
+      ctx.lineWidth=2;
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Bullets
+    ctx.fillStyle="#80f4ff";
+    for(const b of bullets) {
+      ctx.beginPath();
+      ctx.arc(b.x,b.y,3,0,Math.PI*2);
+      ctx.fill();
+    }
+
+    // Spaceship
+    if(ship) {
+      ctx.save();
+      ctx.translate(ship.x,ship.y);
+      ctx.rotate(ship.angle);
+
+      ctx.globalAlpha =
+        invincible>0 && Math.floor(invincible*8)%2 ? 0.4 : 1;
+
+      ctx.beginPath();
+      ctx.moveTo(17,0);
+      ctx.lineTo(-11,11);
+      ctx.lineTo(-6,0);
+      ctx.lineTo(-11,-11);
+      ctx.closePath();
+
+      ctx.fillStyle="#177fba";
+      ctx.strokeStyle="#aaf8ff";
+      ctx.lineWidth=2;
+      ctx.fill();
+      ctx.stroke();
+
+      if(controls.thrust && playing) {
+        ctx.beginPath();
+        ctx.moveTo(-10,-5);
+        ctx.lineTo(-25,0);
+        ctx.lineTo(-10,5);
+        ctx.fillStyle="orange";
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  function loop(time) {
+    const dt=lastTime
+      ? Math.min((time-lastTime)/1000,0.04)
+      : 0.016;
+
+    lastTime=time;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  resetShip();
+  refreshHUD();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
+
+  
+
+  
