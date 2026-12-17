@@ -124,7 +124,53 @@ small { color: #a9bbce; }
   let score = 0, lives = 3, wave = 1;
   let playing = false, invincible = 0;
   let fireTimer = 0, lastTime = 0;
+// V1.3 RETRO LASER SOUND
+let audioCtx = null;
 
+function enableAudio() {
+  if (!audioCtx) {
+    const AudioClass =
+      window.AudioContext || window.webkitAudioContext;
+
+    if (!AudioClass) return;
+    audioCtx = new AudioClass();
+  }
+
+  if (audioCtx.state === "suspended") {
+    audioCtx.resume().catch(console.error);
+  }
+}
+
+function playLaserSound() {
+  if (!audioCtx || audioCtx.state !== "running") return;
+
+  const now = audioCtx.currentTime;
+  const oscillator = audioCtx.createOscillator();
+  const volume = audioCtx.createGain();
+
+  oscillator.type = "sawtooth";
+
+  oscillator.frequency.setValueAtTime(850, now);
+  oscillator.frequency.exponentialRampToValueAtTime(
+    180, now + 0.14
+  );
+
+  volume.gain.setValueAtTime(0.08, now);
+  volume.gain.exponentialRampToValueAtTime(
+    0.001, now + 0.14
+  );
+
+  oscillator.connect(volume);
+  volume.connect(audioCtx.destination);
+
+  oscillator.start(now);
+  oscillator.stop(now + 0.15);
+
+  oscillator.onended = () => {
+    oscillator.disconnect();
+    volume.disconnect();
+  };
+}
   // Local high-score leaderboard
 let highScores = [];
 
@@ -255,6 +301,7 @@ document.getElementById("closeScores").onclick = () => {
   }
 
   function startGame() {
+    enableAudio();
     score = 0;
     lives = 3;
     wave = 1;
@@ -402,6 +449,7 @@ document.getElementById("controls")
 
     if(controls.fire && fireTimer<=0) {
       fireTimer = 0.2;
+      playLaserSound();
       bullets.push({
         x: ship.x+Math.cos(ship.angle)*16,
         y: ship.y+Math.sin(ship.angle)*16,
