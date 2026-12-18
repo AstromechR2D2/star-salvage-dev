@@ -183,31 +183,54 @@ try {
 } catch(e) {
   highScores = [];
 }
-// STAR SALVAGE - ASTEROID EXPLOSION SOUND
+// RETRO ARCADE ASTEROID EXPLOSIONS
 function playExplosionSound(isLarge) {
   if (!audioCtx || audioCtx.state !== "running") return;
 
+  const duration = isLarge ? 0.42 : 0.18;
   const now = audioCtx.currentTime;
-  const duration = isLarge ? 0.35 : 0.15;
 
-  const oscillator = audioCtx.createOscillator();
-  const volume = audioCtx.createGain();
-
-  // Big asteroids have a deeper explosion
-  oscillator.type = isLarge ? "sawtooth" : "square";
-
-  oscillator.frequency.setValueAtTime(
-    isLarge ? 180 : 420, now
+  // Generate static-like arcade noise
+  const length = Math.floor(
+    audioCtx.sampleRate * duration
   );
 
-  oscillator.frequency.exponentialRampToValueAtTime(
-    isLarge ? 45 : 110,
+  const buffer = audioCtx.createBuffer(
+    1, length, audioCtx.sampleRate
+  );
+
+  const data = buffer.getChannelData(0);
+
+  // Coarse digital noise for a vintage arcade character
+  let noise = 0;
+
+  for (let i = 0; i < length; i++) {
+    if (i % 12 === 0) {
+      noise = Math.random() * 2 - 1;
+    }
+    data[i] = noise;
+  }
+
+  const source = audioCtx.createBufferSource();
+  source.buffer = buffer;
+
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = "lowpass";
+
+  filter.frequency.setValueAtTime(
+    isLarge ? 1200 : 2200, now
+  );
+
+  filter.frequency.exponentialRampToValueAtTime(
+    isLarge ? 180 : 500,
     now + duration
   );
 
-  // Fade the explosion out
+  const volume = audioCtx.createGain();
+
   volume.gain.setValueAtTime(
-    isLarge ? 0.12 : 0.06, now
+    isLarge ? 0.22 : 0.14,
+    now
   );
 
   volume.gain.exponentialRampToValueAtTime(
@@ -215,17 +238,20 @@ function playExplosionSound(isLarge) {
     now + duration
   );
 
-  oscillator.connect(volume);
+  source.connect(filter);
+  filter.connect(volume);
   volume.connect(audioCtx.destination);
 
-  oscillator.start(now);
-  oscillator.stop(now + duration);
+  source.start(now);
+  source.stop(now + duration);
 
-  oscillator.onended = () => {
-    oscillator.disconnect();
+  source.onended = () => {
+    source.disconnect();
+    filter.disconnect();
     volume.disconnect();
   };
 }
+  
 function saveHighScore() {
   if(score <= 0) return;
 
