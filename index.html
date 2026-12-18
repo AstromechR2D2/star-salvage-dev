@@ -183,7 +183,49 @@ try {
 } catch(e) {
   highScores = [];
 }
+// STAR SALVAGE - ASTEROID EXPLOSION SOUND
+function playExplosionSound(isLarge) {
+  if (!audioCtx || audioCtx.state !== "running") return;
 
+  const now = audioCtx.currentTime;
+  const duration = isLarge ? 0.35 : 0.15;
+
+  const oscillator = audioCtx.createOscillator();
+  const volume = audioCtx.createGain();
+
+  // Big asteroids have a deeper explosion
+  oscillator.type = isLarge ? "sawtooth" : "square";
+
+  oscillator.frequency.setValueAtTime(
+    isLarge ? 180 : 420, now
+  );
+
+  oscillator.frequency.exponentialRampToValueAtTime(
+    isLarge ? 45 : 110,
+    now + duration
+  );
+
+  // Fade the explosion out
+  volume.gain.setValueAtTime(
+    isLarge ? 0.12 : 0.06, now
+  );
+
+  volume.gain.exponentialRampToValueAtTime(
+    0.001,
+    now + duration
+  );
+
+  oscillator.connect(volume);
+  volume.connect(audioCtx.destination);
+
+  oscillator.start(now);
+  oscillator.stop(now + duration);
+
+  oscillator.onended = () => {
+    oscillator.disconnect();
+    volume.disconnect();
+  };
+}
 function saveHighScore() {
   if(score <= 0) return;
 
@@ -482,10 +524,13 @@ document.getElementById("controls")
         const a = asteroids[j];
 
         if(distance(b,a)<a.r) {
-          asteroids.splice(j,1);
+         asteroids.splice(j,1);
           bullets.splice(i,1);
 
-          score += a.r>16 ? 20 : 50;
+// Play explosion based on asteroid size
+playExplosionSound(a.r > 16);
+
+score += a.r>16 ? 20 : 50;
 
           if(a.r>16) {
             addAsteroid(a.x-7,a.y-7,12);
